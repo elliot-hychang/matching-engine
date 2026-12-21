@@ -1,4 +1,6 @@
 #pragma once
+#include <set>
+#include <unordered_map>
 #include "me/order.hpp"
 namespace me{
     struct BidCompare{
@@ -21,5 +23,19 @@ namespace me{
             return order1.seqNum < order2.seqNum;
             
         }
+    };
+
+    using BidBook = std::set<Order, BidCompare>;
+    using AskBook = std::set<Order, AskCompare>;
+    class OrderBook{
+    private:
+        BidBook bids;                                          // 買方的單（高價優先）
+        AskBook asks;                                          // 賣方的單（低價優先）
+        std::unordered_map<OrderId, BidBook::iterator> bidIndex;  // 買單編號 → 在 bids 裡的位置
+        std::unordered_map<OrderId, AskBook::iterator> askIndex;  // 賣單編號 → 在 asks 裡的位置
+        SeqNum nextSeq = 0;                                    // 下一張單的序號
+
+    public:
+        
     };
 }
