@@ -2,7 +2,9 @@
 #include <set>
 #include <unordered_map>
 #include <optional>
+#include <vector>
 #include "me/order.hpp"
+#include "me/trade.hpp"
 namespace me{
     struct BidCompare{
         bool operator()(const Order& order1,const Order& order2)const{
@@ -37,7 +39,7 @@ namespace me{
         SeqNum nextSeq = 0;                                    // 下一張單的序號
 
     public:
-        bool addOrder(OrderId id, Side side, Price price, Quantity qty);
+        std::optional<std::vector<Trade>> addOrder(OrderId id, Side side, Price price, Quantity qty);
         bool cancelOrder(OrderId id);
 
         std::optional<Price> bestBid() const;
