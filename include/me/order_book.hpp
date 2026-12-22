@@ -1,6 +1,7 @@
 #pragma once
 #include <set>
 #include <unordered_map>
+#include <optional>
 #include "me/order.hpp"
 namespace me{
     struct BidCompare{
@@ -36,6 +37,10 @@ namespace me{
         SeqNum nextSeq = 0;                                    // 下一張單的序號
 
     public:
-        
+        bool addOrder(OrderId id, Side side, Price price, Quantity qty);
+        bool cancelOrder(OrderId id);
+
+        std::optional<Price> bestBid() const;
+        std::optional<Price> bestAsk() const;
     };
 }
