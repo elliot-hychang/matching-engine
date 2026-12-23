@@ -22,7 +22,7 @@ if(ME_ENABLE_ASAN)
   target_link_options(me_options INTERFACE -fsanitize=address,undefined)
 endif()
 
-# ---- Core library (your code goes in include/ and src/) ---------------------
+# ---- Core library -----------------------------------------------------------
 file(GLOB_RECURSE ME_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/src/*.cpp)
 if(ME_SOURCES)
   add_library(matching_engine STATIC ${ME_SOURCES})
