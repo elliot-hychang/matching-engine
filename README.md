@@ -1,5 +1,7 @@
 # matching-engine
 
+[![CI](https://github.com/elliot-hychang/matching-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/elliot-hychang/matching-engine/actions/workflows/ci.yml)
+
 用 C++20 實作的限價單撮合引擎（limit order book）。
 
 它接收買單和賣單，依照**價格優先、時間優先**的規則撮合買賣雙方，並產生成交紀錄。支援：
