@@ -55,6 +55,11 @@ double runMixed(const std::vector<Request>& requests){
 int main(){
     auto requests= makeRequests(1000000);
 
+    auto buys=requests;
+    for(Request& r:buys){
+        r.side=me::Side::Buy;
+    }
+
     std::vector<double> results;
     for(int i=0;i<11;i++){
         results.push_back(runMixed(requests));
@@ -64,4 +69,14 @@ int main(){
     std::sort(results.begin(), results.end());   // 從小排到大
     std::cout << "median orders/sec: " << results[results.size()/2] << "\n";
     std::cout << "min: " << results.front() << "  max: " << results.back() << "\n";
+
+    std::vector<double> addResults;
+    for(int i=0;i<11;i++){
+        addResults.push_back(runMixed(buys));
+    }
+
+
+    std::sort(addResults.begin(), addResults.end());   // 從小排到大
+    std::cout << "median orders/sec: " << addResults[addResults.size()/2] << "\n";
+    std::cout << "min: " << addResults.front() << "  max: " << addResults.back() << "\n";
 }
