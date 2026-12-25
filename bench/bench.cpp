@@ -52,6 +52,30 @@ double runMixed(const std::vector<Request>& requests){
     return static_cast<double>(requests.size())/elapsed.count();
 }
 
+double runCancel(const std::vector<Request>& requests){
+    me::OrderBook book;
+    for(const Request& r:requests){
+        book.addOrder(r.orderId,r.side,r.price,r.qty);
+    }
+
+    std::size_t cancelCount =0;
+    
+    auto shuffled = requests;                                
+    std::mt19937_64 rng(7);                               
+    std::shuffle(shuffled.begin(), shuffled.end(), rng);    
+    auto start=std::chrono::steady_clock::now();
+    for(const Request& r:shuffled){
+        if(book.cancelOrder(r.orderId)){
+            cancelCount++;
+        }
+    }
+    auto end= std::chrono::steady_clock::now();
+    std::chrono::duration<double> elapsed = end-start;
+    std::cout << "cancelled: " << cancelCount << "\n";
+
+    return static_cast<double>(requests.size())/elapsed.count();
+}
+
 int main(){
     auto requests= makeRequests(1000000);
 
@@ -79,4 +103,13 @@ int main(){
     std::sort(addResults.begin(), addResults.end());   // 從小排到大
     std::cout << "add-only median orders/sec: " << addResults[addResults.size()/2] << "\n";
     std::cout << "min: " << addResults.front() << "  max: " << addResults.back() << "\n";
+
+    std::vector<double> cancelResults;
+    for(int i=0;i<11;i++){
+        cancelResults.push_back(runCancel(buys));
+    }
+
+    std::sort(cancelResults.begin(), cancelResults.end());
+    std::cout << "cancel median orders/sec: " << cancelResults[cancelResults.size()/2] << "\n";
+    std::cout << "min: " << cancelResults.front() << "  max: " << cancelResults.back() << "\n";
 }
