@@ -76,6 +76,23 @@ double runCancel(const std::vector<Request>& requests){
     return static_cast<double>(requests.size())/elapsed.count();
 }
 
+void runLatency(const std::vector<Request>& requests){
+    me::OrderBook book;
+    std::vector<std::int64_t> latencies;
+    latencies.reserve(requests.size());     
+
+    for(const Request& r:requests){
+        auto start = std::chrono::steady_clock::now();
+        book.addOrder(r.orderId,r.side,r.price,r.qty);                       
+        auto end = std::chrono::steady_clock::now();
+        latencies.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(end-start).count());
+    }
+
+    std::sort(latencies.begin(), latencies.end());
+    std::cout << "p50: " << latencies[latencies.size()/2] << " ns\n";
+    std::cout << "p99: " << latencies[(latencies.size()*99)/100] << " ns\n";
+}
+
 int main(){
     auto requests= makeRequests(1000000);
 
@@ -112,4 +129,5 @@ int main(){
     std::sort(cancelResults.begin(), cancelResults.end());
     std::cout << "cancel median orders/sec: " << cancelResults[cancelResults.size()/2] << "\n";
     std::cout << "min: " << cancelResults.front() << "  max: " << cancelResults.back() << "\n";
+    runLatency(requests);
 }
