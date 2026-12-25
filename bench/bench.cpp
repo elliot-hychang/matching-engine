@@ -77,6 +77,6 @@ int main(){
 
 
     std::sort(addResults.begin(), addResults.end());   // 從小排到大
-    std::cout << "median orders/sec: " << addResults[addResults.size()/2] << "\n";
+    std::cout << "add-only median orders/sec: " << addResults[addResults.size()/2] << "\n";
     std::cout << "min: " << addResults.front() << "  max: " << addResults.back() << "\n";
 }
