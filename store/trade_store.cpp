@@ -125,4 +125,26 @@ namespace me{
         }
         return trades;
     }
+
+        std::map<Price, Quantity> TradeStore::volumeByPrice(){
+        Statement query(db, R"(
+            SELECT price, SUM(quantity)
+            FROM trades
+            GROUP BY price
+            ORDER BY price;
+        )");
+
+        std::map<Price, Quantity> volumes;
+        int rc = sqlite3_step(query.get());
+        while(rc == SQLITE_ROW){
+            Price price = sqlite3_column_int64(query.get(), 0);
+            volumes[price] = sqlite3_column_int64(query.get(), 1);
+            rc = sqlite3_step(query.get());
+        }
+        if(rc != SQLITE_DONE){
+            throw std::runtime_error(sqlite3_errmsg(db));
+        }
+        return volumes;
+        }
+
 }

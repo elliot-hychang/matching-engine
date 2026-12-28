@@ -2,6 +2,7 @@
 #include <string>
 #include <sqlite3.h>
 #include <vector>
+#include <map>
 #include "me/trade.hpp"
 namespace me{
     class TradeStore {
@@ -15,6 +16,7 @@ namespace me{
         void save(const Trade& trade);
         void saveAll(const std::vector<Trade>& trades);
         std::vector<Trade> recentTrades(int limit);
+        std::map<Price, Quantity> volumeByPrice();
 
     private:
         sqlite3* db = nullptr;
