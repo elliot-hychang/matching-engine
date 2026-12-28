@@ -34,6 +34,13 @@ else()
   target_include_directories(matching_engine INTERFACE ${PROJECT_SOURCE_DIR}/include)
 endif()
 
+# ---- Trade store (SQLite) ---------------------------------------------------
+# Kept separate from matching_engine so the engine does not depend on SQLite.
+find_package(SQLite3 REQUIRED)
+add_library(trade_store STATIC store/trade_store.cpp)
+target_include_directories(trade_store PUBLIC ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(trade_store PUBLIC SQLite::SQLite3 PRIVATE me_options)
+
 # ---- Tests ------------------------------------------------------------------
 include(CTest)
 if(BUILD_TESTING)
@@ -47,7 +54,7 @@ if(BUILD_TESTING)
 
   file(GLOB_RECURSE ME_TEST_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/*.cpp)
   add_executable(me_tests ${ME_TEST_SOURCES})
-  target_link_libraries(me_tests PRIVATE matching_engine me_options GTest::gtest_main)
+  target_link_libraries(me_tests PRIVATE matching_engine trade_store me_options GTest::gtest_main)
 
   include(GoogleTest)
   gtest_discover_tests(me_tests)
