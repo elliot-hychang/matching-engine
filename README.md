@@ -10,10 +10,15 @@
 - 部分成交：一張單可以分多次、和多張對手單成交
 - 取消訂單
 - 查詢最佳買價與最佳賣價
+- 用 SQLite 保存成交紀錄，並查詢最近成交、各價位成交量與 VWAP
 
 ## 建置與測試
 
-需要 CMake 3.20 以上，以及支援 C++20 的編譯器（例如 GCC 13）。Google Test 會在設定時自動下載。
+需要 CMake 3.20 以上、支援 C++20 的編譯器（例如 GCC 13），以及 SQLite 3 的開發套件。Google Test 會在設定時自動下載。
+
+```bash
+sudo apt install libsqlite3-dev   # Ubuntu
+```
 
 ```bash
 cmake -B build
@@ -89,6 +94,19 @@ std::unordered_map<OrderId, AskBook::iterator> askIndex;
 
 `addOrder` 回傳 `std::optional<std::vector<Trade>>`：被拒絕時回傳 `std::nullopt`，接受時回傳這張單產生的所有成交（可能是空的）。
 
+### 成交紀錄與撮合分開
+
+`OrderBook` 完全不知道資料庫的存在，它只回傳成交；`TradeStore` 負責把成交寫進 SQLite。兩者是不同的函式庫，只有 `trade_store` 連結 SQLite。
+
+這樣引擎可以單獨測試，撮合的過程也不必等磁碟：引擎每秒能處理上百萬張單，而每筆各自 commit 每秒只能寫入幾十筆（見「效能」）。
+
+`TradeStore` 直接使用 SQLite 的 C API：
+
+- **RAII**：建構子打開資料庫，解構子關閉，中途丟出例外也會釋放。禁止複製，避免同一個資料庫被關閉兩次。查詢用的 statement 也用同樣的方式管理。
+- **prepared statement**：`INSERT` 只解析一次，之後每筆只換參數；參數只會被當成值，不會被當成 SQL 執行。
+- **transaction**：`saveAll` 把一批成交包在同一個 transaction，中途失敗就全部 `ROLLBACK`，不會只存到一半。
+- **主鍵用自動編號**：一張單可能分多次成交，訂單編號也可以重複使用，所以不能當主鍵。
+
 ## 時間複雜度
 
 n 為簿子上的訂單數，k 為這次撮合中被完全成交的對手單數量。
@@ -120,6 +138,24 @@ cmake --build build-release --target me_bench
 ./build-release/me_bench
 ```
 
+### 寫入成交紀錄
+
+| 寫法 | 每秒寫入 |
+|---|---|
+| 每筆各自 commit | 約 35 筆 |
+| 一個 transaction，1,000 筆 | 約 2.5 萬筆 |
+| 一個 transaction，100,000 筆 | 約 25 萬筆 |
+
+差別在於每次 commit 都要等資料寫進磁碟（這個環境約 30 ms），包成一個 transaction 就只等一次。
+
+- **環境**：同上，SQLite 3.45.1，預設設定（`journal_mode=DELETE`、`synchronous=FULL`），資料庫檔案在虛擬機的 ext4 磁碟上，不是 `:memory:`。結果取決於磁碟，換一台機器會差很多。
+- **方法**：每輪都用新的檔案，開檔與建表的時間不計入。三種寫法分別量了 4、7、6 次，表中為中位數附近的值；實際範圍依序為 32～37、1.6 萬～3 萬、18 萬～27 萬筆。
+
+```bash
+cmake --build build-release --target me_store_bench
+./build-release/me_store_bench
+```
+
 ## 簡化與限制
 
 這是學習用的實作，和真實交易所相比做了以下簡化：
@@ -129,14 +165,19 @@ cmake --build build-release --target me_bench
 - **單執行緒、單一商品**：沒有網路層，也沒有處理多執行緒同時下單。
 - **取消只能整張取消**：不支援減量或改價。
 - **簿子變大時會變慢**：`std::set` 的節點分散在記憶體各處，訂單一多，CPU 快取裝不下，推測是變慢的主因（尚未用 `perf` 驗證）。
+- **寫入成交是同步的**：每次撮合後立刻呼叫 `saveAll`，仍然要等磁碟。累積成大批次可以更快，但當機時會遺失還沒 commit 的部分。
+- **記憶體和資料庫可能不一致**：撮合完成後才寫入，如果寫入失敗，訂單簿不會復原。
+- **只保存成交**：未成交的掛單不會存檔，重開程式後訂單簿是空的。
+- **成交時間**：由資料庫在寫入時產生，是 UTC 時間，只精確到秒，所以排序用 `id`。
 
 ## 測試
 
-使用 Google Test，共 45 個測試：
+使用 Google Test，共 54 個測試：
 
 - `tests/comparator_test.cpp`：兩個比較器的價格優先、時間優先，以及在 `std::set` 中的行為
 - `tests/order_book_test.cpp`：新增、拒絕、取消、查詢最佳價格
 - `tests/matching_test.cpp`：完全成交、部分成交、連續吃多檔、同價格依到達順序成交、成交後索引是否一致
+- `tests/trade_store_test.cpp`：寫入與讀回、各價位成交量、VWAP、失敗時整批取消、關閉重開後資料仍在
 
 ## 專案結構
 
@@ -146,8 +187,11 @@ include/me/
   order.hpp        Order
   trade.hpp        Trade
   order_book.hpp   比較器與 OrderBook 宣告
+  trade_store.hpp  TradeStore 宣告
 src/
   order_book.cpp   新增（含撮合）、取消、查詢
+store/
+  trade_store.cpp  用 SQLite 保存與查詢成交紀錄
 tests/             Google Test 單元測試
 bench/             效能測試
 ```
