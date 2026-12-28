@@ -63,3 +63,6 @@ endif()
 
 add_executable(me_bench bench/bench.cpp)
 target_link_libraries(me_bench PRIVATE matching_engine me_options)
+
+add_executable(me_store_bench bench/store_bench.cpp)
+target_link_libraries(me_store_bench PRIVATE trade_store me_options)
