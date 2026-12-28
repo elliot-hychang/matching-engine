@@ -14,10 +14,10 @@ namespace me{
 
         void save(const Trade& trade);
         void saveAll(const std::vector<Trade>& trades);
+        std::vector<Trade> recentTrades(int limit);
 
     private:
         sqlite3* db = nullptr;
-
         sqlite3_stmt* insertStmt = nullptr;
         void exec(const char* sql);
     };

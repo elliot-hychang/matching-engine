@@ -2,6 +2,26 @@
 #include <stdexcept>
 
 namespace me{
+    namespace {
+        class Statement {
+        public:
+            Statement(sqlite3* db, const char* sql){
+                if(sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+                    throw std::runtime_error(sqlite3_errmsg(db));
+                }
+            }
+            ~Statement(){ sqlite3_finalize(stmt); }
+
+            Statement(const Statement&) = delete;
+            Statement& operator=(const Statement&) = delete;
+
+            sqlite3_stmt* get() const { return stmt; }
+
+        private:
+            sqlite3_stmt* stmt = nullptr;
+        };
+    }
+
     TradeStore::TradeStore(const std::string& path){
         int rc = sqlite3_open(path.c_str(), &db);     
         if(rc !=SQLITE_OK){                                
@@ -78,5 +98,31 @@ namespace me{
             sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);   
             throw;                        
         }
+    }
+
+        std::vector<Trade> TradeStore::recentTrades(int limit){
+        Statement query(db, R"(
+            SELECT buy_order_id, sell_order_id, price, quantity
+            FROM trades
+            ORDER BY id DESC
+            LIMIT ?;
+        )");
+        sqlite3_bind_int(query.get(), 1, limit);    
+
+        std::vector<Trade> trades;
+        int rc = sqlite3_step(query.get());
+        while(rc == SQLITE_ROW){                            
+            Trade trade{};
+            trade.orderIdBuy  = sqlite3_column_int64(query.get(), 0);
+            trade.orderIdSell = sqlite3_column_int64(query.get(), 1);
+            trade.price       = sqlite3_column_int64(query.get(), 2);
+            trade.quantity    = sqlite3_column_int64(query.get(), 3);
+            trades.push_back(trade);
+            rc = sqlite3_step(query.get());           // 下一列
+        }
+        if(rc != SQLITE_DONE){                        // 不是正常結束
+            throw std::runtime_error(sqlite3_errmsg(db));
+        }
+        return trades;
     }
 }
