@@ -43,7 +43,7 @@ namespace me{
         sqlite3_finalize(insertStmt);
         sqlite3_close(db);                                    
     }
-        void TradeStore::save(const Trade& trade){
+    void TradeStore::save(const Trade& trade){
         
         sqlite3_bind_int64(insertStmt, 1, trade.orderIdBuy);
         sqlite3_bind_int64(insertStmt, 2, trade.orderIdSell);
@@ -56,6 +56,27 @@ namespace me{
 
         if(rc != SQLITE_DONE){
             throw std::runtime_error(sqlite3_errmsg(db));
+        }
+    }
+
+    void TradeStore::exec(const char* sql){
+        int rc = sqlite3_exec(db, sql, nullptr, nullptr, nullptr);
+        if(rc != SQLITE_OK){
+            throw std::runtime_error(sqlite3_errmsg(db));
+        }
+    }
+
+        void TradeStore::saveAll(const std::vector<Trade>& trades){
+        exec("BEGIN");                      
+        try{
+            for(const Trade& trade : trades){
+                save(trade);                      
+            }
+            exec("COMMIT");                  
+        }
+        catch(...){
+            sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);   
+            throw;                        
         }
     }
 }

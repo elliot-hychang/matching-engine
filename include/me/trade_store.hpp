@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <sqlite3.h>
+#include <vector>
 #include "me/trade.hpp"
 namespace me{
     class TradeStore {
@@ -12,10 +13,12 @@ namespace me{
         TradeStore& operator=(const TradeStore&) = delete;
 
         void save(const Trade& trade);
+        void saveAll(const std::vector<Trade>& trades);
 
     private:
         sqlite3* db = nullptr;
 
         sqlite3_stmt* insertStmt = nullptr;
+        void exec(const char* sql);
     };
 }
