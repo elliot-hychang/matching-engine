@@ -146,5 +146,19 @@ namespace me{
         }
         return volumes;
         }
+            std::optional<double> TradeStore::vwap(){
+        Statement query(db, R"(
+            SELECT SUM(price * quantity) * 1.0 / SUM(quantity)
+            FROM trades;
+        )");
+
+        if(sqlite3_step(query.get()) != SQLITE_ROW){
+            throw std::runtime_error(sqlite3_errmsg(db));
+        }
+        if(sqlite3_column_type(query.get(), 0) == SQLITE_NULL){
+            return std::nullopt;
+        }
+        return sqlite3_column_double(query.get(), 0);
+    }
 
 }
