@@ -43,9 +43,12 @@ target_link_libraries(trade_store PUBLIC SQLite::SQLite3 PRIVATE me_options)
 
 # ---- Network layer ----------------------------------------------------------
 # Kept separate so OrderBook and TradeStore do not know the network exists.
-add_library(me_net STATIC net/protocol.cpp net/socket.cpp)
+add_library(me_net STATIC net/protocol.cpp net/socket.cpp net/server.cpp)
 target_include_directories(me_net PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(me_net PRIVATE me_options)
+
+add_executable(me_server app/server_main.cpp)
+target_link_libraries(me_server PRIVATE me_net me_options)
 
 # ---- Tests ------------------------------------------------------------------
 include(CTest)
