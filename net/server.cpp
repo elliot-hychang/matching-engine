@@ -3,6 +3,8 @@
 #include <system_error>
 #include <netinet/in.h>      
 #include <sys/socket.h>
+#include "me/line_buffer.hpp"
+#include "me/protocol.hpp"
 
 namespace me{
     namespace {
@@ -30,6 +32,10 @@ namespace me{
         return listener;
     }
 
+    void sendText(const Socket& client, const std::string& text){
+        if(send(client.get(), text.data(), text.size(), 0) == -1){ fail("send"); }
+    }
+
     Socket acceptClient(const Socket& listener){
         Socket client(accept(listener.get(), nullptr, nullptr));
         if(client.get() == -1){ fail("accept"); }
@@ -37,13 +43,29 @@ namespace me{
     }
 
     void handleClient(const Socket& client){
+        LineBuffer lines;                            
         char buf[1024];
         while(true){
-            const ssize_t n = recv(client.get(), buf, sizeof(buf), 0);    
-            if(n == -1){ fail("recv"); }                        // 出錯
-            if(n == 0){ return; }                              // 對方關閉連線
-            // 送回去：第三格是「要送幾個 byte」
-            if(send(client.get(), buf, static_cast<std::size_t>(n), 0) == -1){ fail("send"); }
+            const ssize_t n = recv(client.get(), buf, sizeof(buf), 0);
+            if(n == -1){ fail("recv"); }
+            if(n == 0){ return; }
+            lines.append(std::string_view(buf, static_cast<std::size_t>(n)));   // 收到的放進緩衝區
+
+            while(true){                               // 把湊滿的行全部處理完
+                if(lines.tooLong()){                      
+                    sendText(client, "REJECT line too long\n");
+                    return;                            // 不服務了，關閉連線
+                }
+                const auto line = lines.nextLine();        // 拿一行
+                if(!line){ break; }                     // 沒有完整的行了，離開內層迴圈
+
+                const ParseResult result = parseCommand(*line);  
+                if(result.command){                     
+                    sendText(client, "OK\n");
+                }else{
+                    sendText(client, "REJECT " + result.error + "\n");  
+                }
+            }
         }
     }
 }
