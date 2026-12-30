@@ -35,4 +35,15 @@ namespace me{
         if(client.get() == -1){ fail("accept"); }
         return client;
     }
+
+    void handleClient(const Socket& client){
+        char buf[1024];
+        while(true){
+            const ssize_t n = recv(client.get(), buf, sizeof(buf), 0);    
+            if(n == -1){ fail("recv"); }                        // 出錯
+            if(n == 0){ return; }                              // 對方關閉連線
+            // 送回去：第三格是「要送幾個 byte」
+            if(send(client.get(), buf, static_cast<std::size_t>(n), 0) == -1){ fail("send"); }
+        }
+    }
 }

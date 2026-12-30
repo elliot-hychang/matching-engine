@@ -8,5 +8,7 @@ int main(){
     while(true){
         me::Socket client = me::acceptClient(listener);
         std::cout << "client connected, fd " << client.get() << std::endl;
+        me::handleClient(client);                                   
+        std::cout << "client disconnected" << std::endl;            
     }
 }
