@@ -5,6 +5,10 @@
 #include <sys/socket.h>
 #include "me/line_buffer.hpp"
 #include "me/protocol.hpp"
+#include <fcntl.h>
+#include <sys/epoll.h>
+#include <unordered_map>
+#include <utility>
 
 namespace me{
     namespace {
@@ -42,6 +46,21 @@ namespace me{
         return client;
     }
 
+    void setNonBlocking(const Socket& s){
+        const int flags = fcntl(s.get(), F_GETFL);             
+        if(flags == -1){ fail("fcntl"); }
+        if(fcntl(s.get(), F_SETFL, flags | O_NONBLOCK) == -1){  
+            fail("fcntl");
+        }
+     }
+
+    void watch(const Socket& epoll, const Socket& s){           
+        epoll_event event{};
+        event.events = EPOLLIN;                                 
+        event.data.fd = s.get();                                  
+        if(epoll_ctl(epoll.get(), EPOLL_CTL_ADD, s.get(), &event) == -1){ fail("epoll_ctl"); }
+    }
+
     void handleClient(const Socket& client){
         LineBuffer lines;                            
         char buf[1024];
@@ -67,5 +86,31 @@ namespace me{
                 }
             }
         }
+    }
+
+    struct Client{                                       
+        Socket socket;
+        LineBuffer lines;
+    };
+    using Clients = std::unordered_map<int, Client>;    
+
+    void addClient(const Socket& epoll, const Socket& listener, Clients& clients){
+        Socket client = acceptClient(listener);            
+        setNonBlocking(client);                           
+        watch(epoll, client);                               // 幫新客人裝鈴
+
+        const int fd = client.get();                             // 先把號碼記下來
+        clients.emplace(fd, Client{std::move(client), LineBuffer{}});   
+    }
+
+    void runServer(std::uint16_t port){
+        Socket listener = listenOn(port);
+        setNonBlocking(listener);
+
+        Socket epoll(epoll_create1(0));                         // epoll 也是 fd，所以也用 Socket 管，自動關
+        if(epoll.get() == -1){ fail("epoll_create1"); }
+
+        watch(epoll, listener);                                      // 幫總機裝鈴
+        
     }
 }
