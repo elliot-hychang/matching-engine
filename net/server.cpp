@@ -3,6 +3,7 @@
 #include <csignal>
 #include <system_error>
 #include <netinet/in.h>      
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include "me/line_buffer.hpp"
 #include "me/order_handler.hpp"
@@ -53,6 +54,11 @@ namespace me{
         }
      }
 
+    void setNoDelay(const Socket& s){
+        int on = 1;
+        if(setsockopt(s.get(), IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)) == -1){ fail("setsockopt"); }
+    }
+
     void watch(const Socket& epoll, const Socket& s){           
         epoll_event event{};
         event.events = EPOLLIN;                                 
@@ -70,6 +76,7 @@ namespace me{
     void addClient(const Socket& epoll, const Socket& listener, Clients& clients){
         Socket client = acceptClient(listener);            
         setNonBlocking(client);                           
+        setNoDelay(client);
         watch(epoll, client);                               // 幫新客人裝鈴
 
         const int fd = client.get();                             // 先把號碼記下來
