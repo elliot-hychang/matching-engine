@@ -5,6 +5,7 @@
 #include <netinet/in.h>      
 #include <sys/socket.h>
 #include "me/line_buffer.hpp"
+#include "me/order_handler.hpp"
 #include "me/protocol.hpp"
 #include <fcntl.h>
 #include <sys/epoll.h>
@@ -91,7 +92,7 @@ namespace me{
         if(epoll_ctl(epoll.get(), EPOLL_CTL_MOD, event.data.fd, &event) == -1){ fail("epoll_ctl"); }   
     }
 
-    bool handleReadable(Client& client){                    // false：這個客人要離開
+    bool handleReadable(Client& client, OrderBook& book){                    // false：這個客人要離開
         char buf[1024];
         const ssize_t n = recv(client.socket.get(), buf, sizeof(buf), 0);
         if(n == -1){
@@ -112,7 +113,7 @@ namespace me{
 
             const ParseResult result = parseCommand(*line);
             if(result.command){
-                client.out += "OK\n";                    // 先放進待送區，不直接送
+                client.out += handleCommand(*result.command, book);      // 真的去下單，回覆放進待送區
             }else{
                 client.out += "REJECT " + result.error + "\n";
             }
@@ -143,6 +144,7 @@ namespace me{
         Socket stop = makeStopSignal();
         watch(epoll, stop);                               
 
+        OrderBook book;                                     // 全店共用一本訂單簿
         Clients clients;                                  
         epoll_event events[64];                             
         while(true){
@@ -162,7 +164,7 @@ namespace me{
                 }else{
                     Client& client = clients.at(fd);        // 用號碼找到那一桌
                     bool alive = true;
-                    if(events[i].events & EPOLLIN){ alive = handleReadable(client); }   
+                    if(events[i].events & EPOLLIN){ alive = handleReadable(client, book); }   
                     if(alive){ alive = flush(client); }
                     if(alive){ updateWatch(epoll, client); }      
                     else{ clients.erase(fd); }              
