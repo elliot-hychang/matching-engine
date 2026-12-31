@@ -1,5 +1,6 @@
 #include "me/server.hpp"
 #include <cerrno>
+#include <csignal>
 #include <system_error>
 #include <netinet/in.h>      
 #include <sys/socket.h>
@@ -7,6 +8,7 @@
 #include "me/protocol.hpp"
 #include <fcntl.h>
 #include <sys/epoll.h>
+#include <sys/signalfd.h>
 #include <unordered_map>
 #include <utility>
 
@@ -117,6 +119,18 @@ namespace me{
         }
     }
 
+    Socket makeStopSignal(){                                // 把 Ctrl+C 變成一個 fd
+        sigset_t signals;
+        sigemptyset(&signals);
+        sigaddset(&signals, SIGINT);                        // Ctrl+C
+        sigaddset(&signals, SIGTERM);                       // kill 指令
+        if(sigprocmask(SIG_BLOCK, &signals, nullptr) == -1){ fail("sigprocmask"); }   // 不要直接殺掉程式
+
+        Socket stop(signalfd(-1, &signals, 0));             // 改成從這個 fd 通知我
+        if(stop.get() == -1){ fail("signalfd"); }
+        return stop;
+    }
+
     void runServer(std::uint16_t port){
         Socket listener = listenOn(port);
         setNonBlocking(listener);
@@ -126,6 +140,9 @@ namespace me{
 
         watch(epoll, listener);                             // 幫總機裝鈴
 
+        Socket stop = makeStopSignal();
+        watch(epoll, stop);                               
+
         Clients clients;                                  
         epoll_event events[64];                             
         while(true){
@@ -134,8 +151,14 @@ namespace me{
 
             for(int i = 0; i < count; ++i){                  // 響了幾桌就處理幾桌
                 const int fd = events[i].data.fd;         
-                if(fd == listener.get()){                            
-                    addClient(epoll, listener, clients);         // 接新客人
+                if(fd == stop.get()){                           
+                    return;                                   // 離開 runServer，解構子會把東西都關好
+                }else if(fd == listener.get()){           
+                    try{
+                        addClient(epoll, listener, clients);
+                    }catch(const std::system_error&){
+                        // 接這一個失敗，其他客人照常服務
+                    }
                 }else{
                     Client& client = clients.at(fd);        // 用號碼找到那一桌
                     bool alive = true;
