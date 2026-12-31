@@ -64,7 +64,7 @@ if(BUILD_TESTING)
 
   file(GLOB_RECURSE ME_TEST_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/*.cpp)
   add_executable(me_tests ${ME_TEST_SOURCES})
-  target_link_libraries(me_tests PRIVATE matching_engine trade_store me_options GTest::gtest_main)
+  target_link_libraries(me_tests PRIVATE matching_engine trade_store me_net me_options GTest::gtest_main)
 
   include(GoogleTest)
   gtest_discover_tests(me_tests)
