@@ -36,10 +36,6 @@ namespace me{
         return listener;
     }
 
-    bool sendText(const Socket& client, const std::string& text){
-        return send(client.get(), text.data(), text.size(), MSG_NOSIGNAL) != -1; 
-    }
-
     Socket acceptClient(const Socket& listener){
         Socket client(accept(listener.get(), nullptr, nullptr));
         if(client.get() == -1){ fail("accept"); }
@@ -64,6 +60,7 @@ namespace me{
     struct Client{                                       
         Socket socket;
         LineBuffer lines;
+        std::string out;                                 // 待送區：處理好、還沒送的回覆
     };
     using Clients = std::unordered_map<int, Client>;    
 
@@ -73,7 +70,23 @@ namespace me{
         watch(epoll, client);                               // 幫新客人裝鈴
 
         const int fd = client.get();                             // 先把號碼記下來
-        clients.emplace(fd, Client{std::move(client), LineBuffer{}});   
+        clients.emplace(fd, Client{std::move(client), LineBuffer{}, ""});   
+    }
+
+    bool flush(Client& client){                          // false：連線壞了
+        while(!client.out.empty()){                      // 還有東西沒送
+            const ssize_t n = send(client.socket.get(), client.out.data(), client.out.size(), MSG_NOSIGNAL);
+            if(n == -1){ return errno == EAGAIN; }     
+            client.out.erase(0, static_cast<std::size_t>(n));   
+        }
+        return true;                                    
+    }
+
+    void updateWatch(const Socket& epoll, const Client& client){       // 換一種鈴
+        epoll_event event{};
+        event.events = client.out.empty() ? EPOLLIN : EPOLLOUT;               
+        event.data.fd = client.socket.get();
+        if(epoll_ctl(epoll.get(), EPOLL_CTL_MOD, event.data.fd, &event) == -1){ fail("epoll_ctl"); }   
     }
 
     bool handleReadable(Client& client){                    // false：這個客人要離開
@@ -88,7 +101,8 @@ namespace me{
 
         while(true){
             if(client.lines.tooLong()){
-                sendText(client.socket, "REJECT line too long\n");
+                client.out += "REJECT line too long\n";
+                flush(client);                              // 請他離開前，盡量把原因送出去
                 return false;                           
             }
             const auto line = client.lines.nextLine();         
@@ -96,9 +110,9 @@ namespace me{
 
             const ParseResult result = parseCommand(*line);
             if(result.command){
-                if(!sendText(client.socket, "OK\n")){ return false; }
+                client.out += "OK\n";                    // 先放進待送區，不直接送
             }else{
-                if(!sendText(client.socket, "REJECT " + result.error + "\n")){ return false; }
+                client.out += "REJECT " + result.error + "\n";
             }
         }
     }
@@ -122,8 +136,13 @@ namespace me{
                 const int fd = events[i].data.fd;         
                 if(fd == listener.get()){                            
                     addClient(epoll, listener, clients);         // 接新客人
-                }else if(!handleReadable(clients.at(fd))){   // 用號碼找到那一桌
-                    clients.erase(fd);                    
+                }else{
+                    Client& client = clients.at(fd);        // 用號碼找到那一桌
+                    bool alive = true;
+                    if(events[i].events & EPOLLIN){ alive = handleReadable(client); }   
+                    if(alive){ alive = flush(client); }
+                    if(alive){ updateWatch(epoll, client); }      
+                    else{ clients.erase(fd); }              
                 }
             }
         }
