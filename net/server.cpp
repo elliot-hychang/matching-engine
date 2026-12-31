@@ -61,33 +61,6 @@ namespace me{
         if(epoll_ctl(epoll.get(), EPOLL_CTL_ADD, s.get(), &event) == -1){ fail("epoll_ctl"); }
     }
 
-    void handleClient(const Socket& client){
-        LineBuffer lines;                            
-        char buf[1024];
-        while(true){
-            const ssize_t n = recv(client.get(), buf, sizeof(buf), 0);
-            if(n == -1){ fail("recv"); }
-            if(n == 0){ return; }
-            lines.append(std::string_view(buf, static_cast<std::size_t>(n)));   // 收到的放進緩衝區
-
-            while(true){                               // 把湊滿的行全部處理完
-                if(lines.tooLong()){                      
-                    sendText(client, "REJECT line too long\n");
-                    return;                            // 不服務了，關閉連線
-                }
-                const auto line = lines.nextLine();        // 拿一行
-                if(!line){ break; }                     // 沒有完整的行了，離開內層迴圈
-
-                const ParseResult result = parseCommand(*line);  
-                if(result.command){                     
-                    sendText(client, "OK\n");
-                }else{
-                    sendText(client, "REJECT " + result.error + "\n");  
-                }
-            }
-        }
-    }
-
     struct Client{                                       
         Socket socket;
         LineBuffer lines;
@@ -103,14 +76,53 @@ namespace me{
         clients.emplace(fd, Client{std::move(client), LineBuffer{}});   
     }
 
+    bool handleReadable(Client& client){                    // false：這個客人要離開
+        char buf[1024];
+        const ssize_t n = recv(client.socket.get(), buf, sizeof(buf), 0);
+        if(n == -1){ fail("recv"); }                        
+        if(n == 0){ return false; }                        
+        client.lines.append(std::string_view(buf, static_cast<std::size_t>(n)));
+
+        while(true){
+            if(client.lines.tooLong()){
+                sendText(client.socket, "REJECT line too long\n");
+                return false;                           
+            }
+            const auto line = client.lines.nextLine();         
+            if(!line){ return true; }                      
+
+            const ParseResult result = parseCommand(*line);
+            if(result.command){
+                sendText(client.socket, "OK\n");
+            }else{
+                sendText(client.socket, "REJECT " + result.error + "\n");
+            }
+        }
+    }
+
     void runServer(std::uint16_t port){
         Socket listener = listenOn(port);
         setNonBlocking(listener);
 
-        Socket epoll(epoll_create1(0));                         // epoll 也是 fd，所以也用 Socket 管，自動關
+        Socket epoll(epoll_create1(0));                      
         if(epoll.get() == -1){ fail("epoll_create1"); }
 
-        watch(epoll, listener);                                      // 幫總機裝鈴
-        
+        watch(epoll, listener);                             // 幫總機裝鈴
+
+        Clients clients;                                  
+        epoll_event events[64];                             
+        while(true){
+            const int count = epoll_wait(epoll.get(), events, 64, -1);  
+            if(count == -1){ fail("epoll_wait"); }
+
+            for(int i = 0; i < count; ++i){                  // 響了幾桌就處理幾桌
+                const int fd = events[i].data.fd;         
+                if(fd == listener.get()){                            
+                    addClient(epoll, listener, clients);         // 接新客人
+                }else if(!handleReadable(clients.at(fd))){   // 用號碼找到那一桌
+                    clients.erase(fd);                    
+                }
+            }
+        }
     }
 }
