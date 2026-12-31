@@ -92,7 +92,7 @@ namespace me{
         if(epoll_ctl(epoll.get(), EPOLL_CTL_MOD, event.data.fd, &event) == -1){ fail("epoll_ctl"); }   
     }
 
-    bool handleReadable(Client& client, OrderBook& book){                    // false：這個客人要離開
+    bool handleReadable(Client& client, OrderBook& book, TradeStore& store){                    // false：這個客人要離開
         char buf[1024];
         const ssize_t n = recv(client.socket.get(), buf, sizeof(buf), 0);
         if(n == -1){
@@ -113,7 +113,7 @@ namespace me{
 
             const ParseResult result = parseCommand(*line);
             if(result.command){
-                client.out += handleCommand(*result.command, book);      // 真的去下單，回覆放進待送區
+                client.out += handleCommand(*result.command, book, store);      // 真的去下單，回覆放進待送區
             }else{
                 client.out += "REJECT " + result.error + "\n";
             }
@@ -132,7 +132,7 @@ namespace me{
         return stop;
     }
 
-    void runServer(std::uint16_t port){
+    void runServer(std::uint16_t port, TradeStore& store){
         Socket listener = listenOn(port);
         setNonBlocking(listener);
 
@@ -164,7 +164,7 @@ namespace me{
                 }else{
                     Client& client = clients.at(fd);        // 用號碼找到那一桌
                     bool alive = true;
-                    if(events[i].events & EPOLLIN){ alive = handleReadable(client, book); }   
+                    if(events[i].events & EPOLLIN){ alive = handleReadable(client, book, store); }   
                     if(alive){ alive = flush(client); }
                     if(alive){ updateWatch(epoll, client); }      
                     else{ clients.erase(fd); }              
