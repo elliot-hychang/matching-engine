@@ -11,10 +11,11 @@
 - 取消訂單
 - 查詢最佳買價與最佳賣價
 - 用 SQLite 保存成交紀錄，並查詢最近成交、各價位成交量與 VWAP
+- 透過 TCP 下單：單執行緒加 epoll，同時服務多個客戶端
 
 ## 建置與測試
 
-需要 CMake 3.20 以上、支援 C++20 的編譯器（例如 GCC 13），以及 SQLite 3 的開發套件。Google Test 會在設定時自動下載。
+需要 Linux（伺服器使用 epoll）、CMake 3.20 以上、支援 C++20 的編譯器（例如 GCC 13），以及 SQLite 3 的開發套件。Google Test 會在設定時自動下載。
 
 ```bash
 sudo apt install libsqlite3-dev   # Ubuntu
@@ -31,6 +32,39 @@ ctest --test-dir build --output-on-failure
 ```bash
 cmake -B build -DME_ENABLE_ASAN=OFF
 ```
+
+## 執行伺服器
+
+```bash
+./build/me_server
+```
+
+伺服器監聽 `127.0.0.1:9000`，成交存在目前資料夾的 `trades.db`，按 `Ctrl+C` 正常結束。用 `nc` 就可以下單，開兩個終端機：
+
+```
+$ nc 127.0.0.1 9000          $ nc 127.0.0.1 9000
+SELL 1 100 5                 BUY 2 101 3
+OK                           TRADE 100 3 2 1
+                             OK
+```
+
+### 協定
+
+純文字，一行一個指令，以 `\n` 結尾，一行最多 256 個字元。
+
+| 指令 | 意思 |
+|---|---|
+| `BUY <id> <price> <qty>` | 限價買單 |
+| `SELL <id> <price> <qty>` | 限價賣單 |
+| `CANCEL <id>` | 取消訂單 |
+
+| 回覆 | 意思 |
+|---|---|
+| `TRADE <價格> <數量> <買單編號> <賣單編號>` | 一筆成交，可能有很多行 |
+| `OK` | 指令已接受 |
+| `REJECT <原因>` | 指令被拒絕 |
+
+每個指令的回覆**最後一行一定是 `OK` 或 `REJECT`**，`TRADE` 排在 `OK` 之前，客戶端才知道回覆什麼時候結束。
 
 ## 設計
 
@@ -107,6 +141,29 @@ std::unordered_map<OrderId, AskBook::iterator> askIndex;
 - **transaction**：`saveAll` 把一批成交包在同一個 transaction，中途失敗就全部 `ROLLBACK`，不會只存到一半。
 - **主鍵用自動編號**：一張單可能分多次成交，訂單編號也可以重複使用，所以不能當主鍵。
 
+### TCP 伺服器
+
+```
+recv → LineBuffer → parseCommand → handleCommand → 待送緩衝區 → send
+        切出一行       解析指令     撮合，再存成交
+```
+
+`OrderBook` 和 `TradeStore` 都不知道網路存在。`handleCommand` 執行一個指令、回傳回覆的文字，不碰 socket，所以可以單獨測試。
+
+**單執行緒加 epoll。** 整個伺服器只有 `epoll_wait` 一個地方會等待，哪個 socket 有動靜才處理哪個，所以閒置的客戶端不會擋住別人。所有指令依序執行，訂單簿不需要加鎖。使用 level-triggered：資料沒讀完就會再通知一次，所以每次通知只需要讀一次。
+
+**所有客戶端 socket 都是 non-blocking。** 只有一個執行緒，在任何一個客戶端上停住，其他人就全部停住。
+
+**自己切訊息。** TCP 是位元組流，不保留訊息邊界：送一次可能分兩次收到，送兩次也可能一次收到。`BUY 1 100 50` 如果只收到 `BUY 1 100 5` 就處理，會下錯數量而且不會報錯。所以每個連線有自己的 `LineBuffer`，收到換行才切出一行，剩下的留著等下一次。一行有長度上限，不送換行的客戶端不會把記憶體用完。
+
+**送不完的先留著。** `send` 可能只送出一部分，或因為緩衝區滿了回傳 `EAGAIN`。沒送完的回覆留在該連線的待送緩衝區，改等 `EPOLLOUT`，送完再換回 `EPOLLIN`。等待期間不讀這個客戶端的新資料，所以不讀回覆的客戶端只會拖慢自己，記憶體也不會一直增加。
+
+**一個客戶端出錯，只關閉那一個。** 讀寫錯誤只會移除該連線。`send` 使用 `MSG_NOSIGNAL`，否則對已關閉的連線寫入會觸發 `SIGPIPE`，預設直接結束整個程式。
+
+**先存成交，再回覆。** 客戶端收到 `TRADE` 時，該筆成交已經 commit。資料庫寫入失敗時，伺服器會印出原因並停止，不會回覆 `OK`。
+
+**fd 用 RAII 管理。** `Socket` 解構時關閉 fd，禁止複製、可以 move。監聽 socket、客戶端、epoll、signalfd 都由它管理。`Ctrl+C` 和 `SIGTERM` 透過 `signalfd` 變成 epoll 的一個事件，主迴圈正常離開，解構子關閉所有連線和資料庫。
+
 ## 時間複雜度
 
 n 為簿子上的訂單數，k 為這次撮合中被完全成交的對手單數量。
@@ -119,6 +176,8 @@ n 為簿子上的訂單數，k 為這次撮合中被完全成交的對手單數�
 | 取消訂單 | 平均 O(1) | map 查迭代器，再 `erase` 該迭代器 |
 
 ## 效能
+
+以下是直接呼叫函式的結果，不經過網路。TCP 伺服器的延遲和處理量還沒有測量。
 
 | 操作 | 每秒處理量 |
 |---|---|
@@ -162,22 +221,32 @@ cmake --build build-release --target me_store_bench
 
 - **只有一種訂單編號**：由下單者提供。真實系統通常同時有客戶自己的編號（FIX 協定的 `ClOrdID`）和交易所產生的編號（`OrderID`）。
 - **只支援限價單**：沒有市價單、IOC、FOK 等其他類型。
-- **單執行緒、單一商品**：沒有網路層，也沒有處理多執行緒同時下單。
+- **單執行緒、單一商品**：沒有使用多執行緒。
 - **取消只能整張取消**：不支援減量或改價。
 - **簿子變大時會變慢**：`std::set` 的節點分散在記憶體各處，訂單一多，CPU 快取裝不下，推測是變慢的主因（尚未用 `perf` 驗證）。
-- **寫入成交是同步的**：每次撮合後立刻呼叫 `saveAll`，仍然要等磁碟。累積成大批次可以更快，但當機時會遺失還沒 commit 的部分。
+- **寫入成交是同步的，會擋住所有客戶端**：每張有成交的單都要等一次 commit（這個環境約 30 ms），伺服器只有一個執行緒，這段時間其他客戶端都要等。可以累積成批次，或交給另一個執行緒寫，但當機時可能遺失還沒 commit 的部分。
+- **只有下單的一方收到成交**：先掛單的客戶端不會收到通知。
+- **訂單編號由所有客戶端共用**：不能重複，而且任何人都能取消別人的單。
+- **客戶端斷線後，掛單仍留在簿子上**，不會自動取消。
+- **fd 用完時 CPU 會很高**：無法接受新連線，但監聽 socket 會一直通知，直到有客戶端離開。原有的客戶端仍可使用。
+- **伺服器只綁 `127.0.0.1`，沒有登入和加密**，也沒有 FIX、二進位協定、斷線重連和行情廣播。
 - **記憶體和資料庫可能不一致**：撮合完成後才寫入，如果寫入失敗，訂單簿不會復原。
 - **只保存成交**：未成交的掛單不會存檔，重開程式後訂單簿是空的。
 - **成交時間**：由資料庫在寫入時產生，是 UTC 時間，只精確到秒，所以排序用 `id`。
 
 ## 測試
 
-使用 Google Test，共 54 個測試：
+使用 Google Test，共 93 個測試：
 
 - `tests/comparator_test.cpp`：兩個比較器的價格優先、時間優先，以及在 `std::set` 中的行為
 - `tests/order_book_test.cpp`：新增、拒絕、取消、查詢最佳價格
 - `tests/matching_test.cpp`：完全成交、部分成交、連續吃多檔、同價格依到達順序成交、成交後索引是否一致
 - `tests/trade_store_test.cpp`：寫入與讀回、各價位成交量、VWAP、失敗時整批取消、關閉重開後資料仍在
+- `tests/protocol_test.cpp`：指令解析，以及格式錯誤、非數字、溢位的拒絕
+- `tests/line_buffer_test.cpp`：半行、一次多行、逐位元組、長度上限
+- `tests/socket_test.cpp`：fd 的關閉與 move
+- `tests/order_handler_test.cpp`：回覆的內容與順序、成交有存檔
+- `tests/server_test.cpp`：啟動真正的伺服器並用 socket 連線，測試兩個客戶端成交、閒置與 100 個客戶端、突然斷線、不讀回覆的客戶端、正常結束
 
 ## 專案結構
 
@@ -188,10 +257,23 @@ include/me/
   trade.hpp        Trade
   order_book.hpp   比較器與 OrderBook 宣告
   trade_store.hpp  TradeStore 宣告
+  protocol.hpp     指令與解析結果
+  line_buffer.hpp  LineBuffer 宣告
+  socket.hpp       Socket 宣告
+  order_handler.hpp  執行指令、產生回覆
+  server.hpp       伺服器宣告
 src/
   order_book.cpp   新增（含撮合）、取消、查詢
 store/
   trade_store.cpp  用 SQLite 保存與查詢成交紀錄
-tests/             Google Test 單元測試
+net/
+  protocol.cpp       解析指令
+  line_buffer.cpp    從位元組流切出一行
+  socket.cpp         用 RAII 管理 fd
+  order_handler.cpp  撮合、存成交、組成回覆
+  server.cpp         監聽、epoll 主迴圈、收送資料
+app/
+  server_main.cpp  伺服器程式
+tests/             Google Test 測試
 bench/             效能測試
 ```
