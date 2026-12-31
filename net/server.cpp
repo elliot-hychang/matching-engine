@@ -36,8 +36,8 @@ namespace me{
         return listener;
     }
 
-    void sendText(const Socket& client, const std::string& text){
-        if(send(client.get(), text.data(), text.size(), 0) == -1){ fail("send"); }
+    bool sendText(const Socket& client, const std::string& text){
+        return send(client.get(), text.data(), text.size(), MSG_NOSIGNAL) != -1; 
     }
 
     Socket acceptClient(const Socket& listener){
@@ -79,7 +79,10 @@ namespace me{
     bool handleReadable(Client& client){                    // false：這個客人要離開
         char buf[1024];
         const ssize_t n = recv(client.socket.get(), buf, sizeof(buf), 0);
-        if(n == -1){ fail("recv"); }                        
+        if(n == -1){
+            if(errno == EAGAIN){ return true; }    
+            return false;                         
+        }                       
         if(n == 0){ return false; }                        
         client.lines.append(std::string_view(buf, static_cast<std::size_t>(n)));
 
@@ -93,9 +96,9 @@ namespace me{
 
             const ParseResult result = parseCommand(*line);
             if(result.command){
-                sendText(client.socket, "OK\n");
+                if(!sendText(client.socket, "OK\n")){ return false; }
             }else{
-                sendText(client.socket, "REJECT " + result.error + "\n");
+                if(!sendText(client.socket, "REJECT " + result.error + "\n")){ return false; }
             }
         }
     }
